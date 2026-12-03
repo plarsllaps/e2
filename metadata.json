@@ -1,0 +1,6 @@
+{
+  "name": "DevCast Daily",
+  "description": "Zero-cost autonomous developer news aggregator, 1080p video generator, and daily automated YouTube uploader.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
