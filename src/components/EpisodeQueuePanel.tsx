@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   Play,
+  Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ interface EpisodeQueuePanelProps {
   onUploadEpisode: (episodeId: string) => Promise<void>;
   onDeleteEpisode: (episodeId: string) => Promise<void>;
   onGenerateNow: () => void;
+  onGenerateShort: () => void;
   isPipelineRunning: boolean;
 }
 
@@ -34,6 +36,7 @@ export function EpisodeQueuePanel({
   onUploadEpisode,
   onDeleteEpisode,
   onGenerateNow,
+  onGenerateShort,
   isPipelineRunning,
 }: EpisodeQueuePanelProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -70,15 +73,26 @@ export function EpisodeQueuePanel({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onGenerateNow}
-          disabled={isPipelineRunning}
-          className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-red-500 disabled:opacity-50 whitespace-nowrap shrink-0"
-        >
-          <Play className="h-3.5 w-3.5" />
-          {isPipelineRunning ? 'Pipeline Running...' : 'Generate New Episode'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onGenerateShort}
+            disabled={isPipelineRunning}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Smartphone className="h-3.5 w-3.5 text-red-400" />
+            Generate 9:16 Short
+          </button>
+          <button
+            type="button"
+            onClick={onGenerateNow}
+            disabled={isPipelineRunning}
+            className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-red-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {isPipelineRunning ? 'Pipeline Running...' : 'Generate 16:9 Episode'}
+          </button>
+        </div>
       </div>
 
       {episodes.length === 0 ? (
@@ -113,7 +127,8 @@ export function EpisodeQueuePanel({
                       {ep.title}
                     </button>
                     <p className="mt-0.5 text-slate-400">
-                      {ep.stories.length} stories · {ep.ttsEngine}
+                      {ep.stories.length} stories · {ep.format === 'short' ? '9:16 Short' : '16:9'} ·{' '}
+                      {ep.ttsEngine}
                     </p>
                   </td>
                   <td className="py-3.5 px-3 font-mono text-slate-300 tabular-nums whitespace-nowrap">
@@ -129,23 +144,24 @@ export function EpisodeQueuePanel({
                         Uploaded
                       </span>
                     )}
-                    {ep.uploadStatus === 'failed' && (
+                    {(ep.uploadStatus === 'failed' || ep.status === 'failed') && (
                       <span
                         className="inline-flex items-center gap-1.5 text-red-400"
-                        title={ep.uploadError}
+                        title={ep.uploadError || ep.errorMessage}
                       >
                         <AlertTriangle className="h-3.5 w-3.5" />
                         Failed
                       </span>
                     )}
-                    {(ep.uploadStatus === 'pending' ||
-                      ep.uploadStatus === 'skipped' ||
-                      ep.uploadStatus === 'uploading') && (
-                      <span className="inline-flex items-center gap-1.5 text-amber-400">
-                        <Clock className="h-3.5 w-3.5" />
-                        {ep.uploadStatus === 'uploading' ? 'Uploading...' : 'Local Only'}
-                      </span>
-                    )}
+                    {ep.status !== 'failed' &&
+                      (ep.uploadStatus === 'pending' ||
+                        ep.uploadStatus === 'skipped' ||
+                        ep.uploadStatus === 'uploading') && (
+                        <span className="inline-flex items-center gap-1.5 text-amber-400">
+                          <Clock className="h-3.5 w-3.5" />
+                          {ep.uploadStatus === 'uploading' ? 'Uploading...' : 'Local Only'}
+                        </span>
+                      )}
                   </td>
                   <td className="py-3.5 pl-3 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-2">

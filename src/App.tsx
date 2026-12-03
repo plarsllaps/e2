@@ -6,13 +6,19 @@ import {
   KeyRound,
   Play,
   Radio,
+  Smartphone,
   X,
 } from 'lucide-react';
 import { EpisodeQueuePanel } from './components/EpisodeQueuePanel';
 import { NewsFeedPanel } from './components/NewsFeedPanel';
 import { ScheduleAuthPanel } from './components/ScheduleAuthPanel';
 import { VideoPreviewPlayer } from './components/VideoPreviewPlayer';
-import type { AppStateResponse, PipelineProgress, ScheduleConfig } from './types';
+import type {
+  AppStateResponse,
+  PipelineProgress,
+  ScheduleConfig,
+  VideoFormat,
+} from './types';
 
 type ActiveView = 'overview' | 'queue' | 'news' | 'schedule';
 
@@ -130,7 +136,11 @@ export default function App() {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost')) {
+      const isAllowedOrigin =
+        origin === window.location.origin ||
+        origin.endsWith('.run.app') ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+      if (!isAllowedOrigin) {
         return;
       }
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
@@ -145,14 +155,14 @@ export default function App() {
     return () => window.removeEventListener('message', onMessage);
   }, [fetchState]);
 
-  const handleTriggerPipeline = async (storyIds?: string[]) => {
+  const handleTriggerPipeline = async (storyIds?: string[], format?: VideoFormat) => {
     setBannerError(null);
     setBannerInfo(null);
     try {
       const res = await fetch('/api/pipeline/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ storyIds }),
+        body: JSON.stringify({ storyIds, format }),
       });
       const payload = (await res.json()) as { error?: string; pipeline?: PipelineProgress };
       if (!res.ok) {
@@ -383,7 +393,8 @@ export default function App() {
                   episode={activeEpisode}
                   isPipelineRunning={pipeline.running}
                   youtubeConnected={Boolean(state?.youtube.connected)}
-                  onGenerateNow={() => handleTriggerPipeline()}
+                  onGenerateNow={() => handleTriggerPipeline(undefined, 'landscape')}
+                  onGenerateShort={() => handleTriggerPipeline(undefined, 'short')}
                   onUploadEpisode={handleUploadEpisode}
                 />
               </div>
@@ -439,12 +450,37 @@ export default function App() {
                     </div>
 
                     <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-400">Daily Format</span>
+                      <span className="text-slate-200">
+                        {state?.schedule.dailyFormat === 'short'
+                          ? '9:16 YouTube Short (<60s)'
+                          : state?.schedule.dailyFormat === 'both'
+                            ? 'Both (16:9 + 9:16 Short)'
+                            : '16:9 Widescreen (1080p)'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs">
                       <span className="text-slate-400">Auto-Upload Mode</span>
                       <span className="text-slate-200">
                         {state?.schedule.autoUpload
                           ? `Enabled (${state.schedule.privacyStatus})`
                           : 'Render Locally Only'}
                       </span>
+                    </div>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerPipeline(undefined, 'short')}
+                        disabled={pipeline.running}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Smartphone className="h-3.5 w-3.5 text-red-400" />
+                        {pipeline.running && pipeline.format === 'short'
+                          ? 'Rendering 9:16 Short...'
+                          : 'Generate 9:16 Short Now (<60s)'}
+                      </button>
                     </div>
                   </div>
 
@@ -562,7 +598,8 @@ export default function App() {
             }}
             onUploadEpisode={handleUploadEpisode}
             onDeleteEpisode={handleDeleteEpisode}
-            onGenerateNow={() => handleTriggerPipeline()}
+            onGenerateNow={() => handleTriggerPipeline(undefined, 'landscape')}
+            onGenerateShort={() => handleTriggerPipeline(undefined, 'short')}
             isPipelineRunning={pipeline.running}
           />
         )}
@@ -575,7 +612,7 @@ export default function App() {
             isRefreshing={isRefreshingNews}
             isPipelineRunning={pipeline.running}
             onRefreshNews={handleRefreshNews}
-            onGenerateFromSelection={(ids) => handleTriggerPipeline(ids)}
+            onGenerateFromSelection={(ids, fmt) => handleTriggerPipeline(ids, fmt)}
           />
         )}
 

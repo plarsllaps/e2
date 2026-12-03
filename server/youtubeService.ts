@@ -102,6 +102,7 @@ export async function handleYouTubeOAuthCallback(
       redirect_uri: getYouTubeRedirectUri(),
       grant_type: 'authorization_code',
     }),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!tokenRes.ok) {
@@ -128,6 +129,7 @@ export async function handleYouTubeOAuthCallback(
     'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',
     {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      signal: AbortSignal.timeout(15_000),
     },
   );
 
@@ -206,6 +208,7 @@ export async function getValidYouTubeAccessToken(): Promise<string> {
       refresh_token: tokens.refreshToken,
       grant_type: 'refresh_token',
     }),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!refreshRes.ok) {
@@ -284,6 +287,7 @@ export async function uploadEpisodeToYouTube(
         'X-Upload-Content-Type': 'video/mp4',
       },
       body: JSON.stringify(metadata),
+      signal: AbortSignal.timeout(20_000),
     },
   );
 
@@ -305,6 +309,7 @@ export async function uploadEpisodeToYouTube(
       'Content-Type': 'video/mp4',
     },
     body: videoBuffer,
+    signal: AbortSignal.timeout(120_000),
   });
 
   if (!uploadRes.ok) {
@@ -332,6 +337,7 @@ export async function uploadEpisodeToYouTube(
               'Content-Length': String(thumbBuffer.byteLength),
             },
             body: thumbBuffer,
+            signal: AbortSignal.timeout(15_000),
           },
         );
       } catch {

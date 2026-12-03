@@ -8,7 +8,7 @@ import {
   Unlink,
   AlertCircle,
 } from 'lucide-react';
-import type { PublicYouTubeStatus, ScheduleConfig } from '../types';
+import type { DailyPublishFormat, PublicYouTubeStatus, ScheduleConfig } from '../types';
 
 interface ScheduleAuthPanelProps {
   schedule: ScheduleConfig;
@@ -244,7 +244,7 @@ export function ScheduleAuthPanel({
 
           <div>
             <label className="block text-xs font-medium text-slate-300">
-              Stories Per Daily Video ({schedule.maxStories})
+              Stories Per 16:9 Video ({schedule.maxStories})
             </label>
             <input
               type="range"
@@ -255,11 +255,42 @@ export function ScheduleAuthPanel({
               className="mt-3.5 w-full accent-red-600"
             />
             <div className="mt-1 flex justify-between font-mono text-xs text-slate-400 tabular-nums">
-              <span>3 (~45s)</span>
-              <span>5 (~75s)</span>
-              <span>8 (~120s)</span>
+              <span>3 (~90s)</span>
+              <span>5 (~180s)</span>
+              <span>8 (~270s)</span>
             </div>
           </div>
+        </div>
+
+        <div className="mt-5 border-t border-slate-800 pt-5">
+          <label className="block text-xs font-medium text-slate-300">
+            Daily Publishing Format
+          </label>
+          <div className="mt-2 grid grid-cols-1 gap-1 rounded-md bg-[#0B111E] p-1 sm:grid-cols-3">
+            {(
+              [
+                { id: 'landscape', label: '16:9 Video (1920x1080)' },
+                { id: 'short', label: '9:16 Short (<60s)' },
+                { id: 'both', label: 'Both Daily (16:9 + Short)' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handlePatch({ dailyFormat: opt.id as DailyPublishFormat })}
+                className={`rounded px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  schedule.dailyFormat === opt.id
+                    ? 'bg-slate-800 text-slate-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-slate-400">
+            9:16 Shorts automatically pack up to 3 top stories into a vertical under-60-second video.
+          </p>
         </div>
 
         {/* Auto-Upload & Source Toggles */}

@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Film,
   Play,
+  Smartphone,
   Upload,
   AlertTriangle,
   Clock,
@@ -16,6 +17,7 @@ interface VideoPreviewPlayerProps {
   isPipelineRunning: boolean;
   youtubeConnected: boolean;
   onGenerateNow: () => void;
+  onGenerateShort: () => void;
   onUploadEpisode: (id: string) => Promise<void>;
 }
 
@@ -35,6 +37,7 @@ export function VideoPreviewPlayer({
   isPipelineRunning,
   youtubeConnected,
   onGenerateNow,
+  onGenerateShort,
   onUploadEpisode,
 }: VideoPreviewPlayerProps) {
   const [detailTab, setDetailTab] = useState<'segments' | 'metadata'>('segments');
@@ -56,25 +59,36 @@ export function VideoPreviewPlayer({
         <div>
           <div className="flex items-center justify-between border-b border-slate-800 pb-4">
             <h2 className="text-base font-semibold text-slate-100">Active Broadcast Master</h2>
-            <span className="font-mono text-xs text-slate-400 tabular-nums">1920x1080 · 30fps MP4</span>
+            <span className="font-mono text-xs text-slate-400 tabular-nums">16:9 &amp; 9:16 MP4</span>
           </div>
 
           <div className="mt-6 flex aspect-video w-full flex-col items-center justify-center rounded-md border border-slate-800 bg-[#090E1A] px-6 text-center">
             <Film className="mb-3 h-9 w-9 text-slate-500" />
             <p className="text-base font-medium text-slate-200">No rendered episode yet</p>
             <p className="mt-1.5 max-w-md text-sm text-slate-400">
-              Generate your first developer news video using public feeds, neural voiceover,
-              and local FFmpeg rendering.
+              Generate your first developer news video (16:9 widescreen or 9:16 vertical Short)
+              using public feeds, neural voiceover, and local FFmpeg rendering.
             </p>
-            <button
-              type="button"
-              onClick={onGenerateNow}
-              disabled={isPipelineRunning}
-              className="mt-5 inline-flex items-center gap-2 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <Play className="h-4 w-4" />
-              {isPipelineRunning ? 'Rendering Episode...' : 'Generate First Episode'}
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={onGenerateNow}
+                disabled={isPipelineRunning}
+                className="inline-flex items-center gap-2 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Play className="h-4 w-4" />
+                {isPipelineRunning ? 'Rendering...' : 'Generate 16:9 Episode'}
+              </button>
+              <button
+                type="button"
+                onClick={onGenerateShort}
+                disabled={isPipelineRunning}
+                className="inline-flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Smartphone className="h-4 w-4 text-red-400" />
+                Generate 9:16 Short
+              </button>
+            </div>
           </div>
         </div>
 
@@ -97,6 +111,8 @@ export function VideoPreviewPlayer({
           <div className="min-w-0">
             <p className="text-xs text-slate-400">
               <span>{episode.dateStr}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{episode.format === 'short' ? '9:16 Short' : '16:9 Video'}</span>
               <span aria-hidden="true"> · </span>
               <span>{episode.trigger === 'scheduled' ? 'Daily Autonomous Run' : 'Manual Run'}</span>
               <span aria-hidden="true"> · </span>
@@ -150,18 +166,34 @@ export function VideoPreviewPlayer({
         {/* Real HTML5 Video Player */}
         <div className="mt-4 overflow-hidden rounded-md border border-slate-800 bg-black">
           {videoSrc ? (
-            <video
-              key={videoSrc}
-              controls
-              preload="metadata"
-              poster={posterSrc}
-              className="aspect-video w-full"
-            >
-              <source src={videoSrc} type="video/mp4" />
-            </video>
+            episode.format === 'short' ? (
+              <div className="flex justify-center bg-[#060911] py-2">
+                <video
+                  key={videoSrc}
+                  controls
+                  preload="metadata"
+                  poster={posterSrc}
+                  className="aspect-[9/16] max-h-[500px] w-auto rounded"
+                >
+                  <source src={videoSrc} type="video/mp4" />
+                </video>
+              </div>
+            ) : (
+              <video
+                key={videoSrc}
+                controls
+                preload="metadata"
+                poster={posterSrc}
+                className="aspect-video w-full"
+              >
+                <source src={videoSrc} type="video/mp4" />
+              </video>
+            )
           ) : (
-            <div className="flex aspect-video w-full items-center justify-center text-sm text-slate-400">
-              Video file rendering...
+            <div className="flex aspect-video w-full items-center justify-center px-6 text-center text-sm text-slate-400">
+              {episode.status === 'failed'
+                ? episode.errorMessage || 'Episode rendering failed.'
+                : 'Video file rendering...'}
             </div>
           )}
         </div>

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import type { NewsItem, ScheduleConfig } from './types.ts';
 
 function isBlockedHostname(hostname: string): boolean {
@@ -470,7 +471,7 @@ async function fetchGitHubChangelog(): Promise<EnrichableNewsItem[]> {
         cleanSentences || 'Official developer platform update from GitHub Changelog.';
 
       results.push({
-        id: `gh-${Buffer.from(validUrl).toString('base64url').slice(0, 14)}`,
+        id: `gh-${crypto.createHash('sha256').update(validUrl).digest('base64url').slice(0, 14)}`,
         source: 'githubBlog',
         sourceLabel: 'GitHub Changelog',
         title,
@@ -549,13 +550,15 @@ export async function fetchDevNews(sources: ScheduleConfig['sources']): Promise<
   const batches = await Promise.all(jobs);
   const combined = batches.flat();
 
-  // Deduplicate by normalized title prefix
+  // Deduplicate by ID and normalized title prefix
   const seen = new Set<string>();
+  const seenIds = new Set<string>();
   const deduped: EnrichableNewsItem[] = [];
   for (const item of combined) {
     const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 48);
-    if (!key || seen.has(key)) continue;
+    if (!key || seen.has(key) || seenIds.has(item.id)) continue;
     seen.add(key);
+    seenIds.add(item.id);
     deduped.push(item);
   }
 

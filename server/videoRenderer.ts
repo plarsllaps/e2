@@ -4,7 +4,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { TMP_DIR, VIDEOS_DIR } from './store.ts';
-import type { EpisodeScript, ScriptSegment } from './types.ts';
+import type { EpisodeScript, ScriptSegment, VideoFormat } from './types.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -39,11 +39,154 @@ function wrapAllLines(text: string, maxCharsPerLine: number): string[] {
   return lines;
 }
 
-export function buildSlideSvg(
+function buildVerticalSlideSvg(
   segment: ScriptSegment,
   totalStories: number,
   dateStr: string,
 ): string {
+  const isStory = segment.kind === 'story';
+  const progressRatio = Math.min(1, Math.max(0.08, (segment.index + 1) / (totalStories + 2)));
+  const progressWidth = Math.round(936 * progressRatio);
+
+  const kickerText = isStory
+    ? `${String(segment.index).padStart(2, '0')} / ${String(totalStories).padStart(2, '0')}  ·  ${segment.sourceLabel.toUpperCase()}  ·  ${segment.domain}`
+    : `${segment.tag}  ·  ${dateStr}`;
+
+  // Adaptive headline sizing for 1080x1920 portrait canvas (936px content width)
+  let headlineFontSize = 52;
+  let headlineCharsPerLine = 28;
+  let headlineLines = wrapAllLines(segment.headline, headlineCharsPerLine);
+  if (headlineLines.length > 3) {
+    headlineFontSize = 44;
+    headlineCharsPerLine = 34;
+    headlineLines = wrapAllLines(segment.headline, headlineCharsPerLine);
+  }
+  if (headlineLines.length > 4) {
+    headlineFontSize = 38;
+    headlineCharsPerLine = 40;
+    headlineLines = wrapAllLines(segment.headline, headlineCharsPerLine);
+  }
+  const headlineLineStep = headlineFontSize + 14;
+  const headlineYStart = 320;
+  const headlineSvg = headlineLines
+    .map(
+      (line, idx) =>
+        `<text x="72" y="${headlineYStart + idx * headlineLineStep}" fill="#F8FAFC" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${headlineFontSize}" font-weight="700">${escapeXml(line)}</text>`,
+    )
+    .join('\n');
+
+  // Adaptive bullet sizing safely above the Shorts progress bar (y=1240)
+  const bullets = segment.bullets.slice(0, 3);
+  const bulletsStartY = headlineYStart + headlineLines.length * headlineLineStep + 46;
+  const maxBulletsEndY = 1205;
+
+  let bulletFontSize = 30;
+  let bulletCharsPerLine = 46;
+  let bulletLineStep = 40;
+  let bulletGap = 28;
+  let wrappedBullets = bullets.map((b) => wrapAllLines(b, bulletCharsPerLine));
+
+  const measureHeight = (items: string[][], lineStep: number, gap: number) =>
+    items.reduce((acc, lines) => acc + Math.max(1, lines.length) * lineStep + gap, 0);
+
+  if (bulletsStartY + measureHeight(wrappedBullets, bulletLineStep, bulletGap) > maxBulletsEndY) {
+    bulletFontSize = 26;
+    bulletCharsPerLine = 54;
+    bulletLineStep = 34;
+    bulletGap = 22;
+    wrappedBullets = bullets.map((b) => wrapAllLines(b, bulletCharsPerLine));
+  }
+  if (bulletsStartY + measureHeight(wrappedBullets, bulletLineStep, bulletGap) > maxBulletsEndY) {
+    bulletFontSize = 22;
+    bulletCharsPerLine = 64;
+    bulletLineStep = 30;
+    bulletGap = 16;
+    wrappedBullets = bullets.map((b) => wrapAllLines(b, bulletCharsPerLine));
+  }
+
+  let bulletCursorY = bulletsStartY;
+  const bulletsSvgParts: string[] = [];
+  wrappedBullets.forEach((bLines, bIdx) => {
+    const numLabel = `0${bIdx + 1}`;
+    bulletsSvgParts.push(
+      `<text x="72" y="${bulletCursorY}" fill="#EF4444" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="${Math.max(20, bulletFontSize - 4)}" font-weight="700">${numLabel}</text>`,
+    );
+    bLines.forEach((bLine, lineIdx) => {
+      bulletsSvgParts.push(
+        `<text x="128" y="${bulletCursorY + lineIdx * bulletLineStep}" fill="#CBD5E1" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${bulletFontSize}" font-weight="400">${escapeXml(bLine)}</text>`,
+      );
+    });
+    bulletCursorY += Math.max(1, bLines.length) * bulletLineStep + bulletGap;
+  });
+
+  // Caption placed in the middle-lower safe zone (y=1295..1580), clear of YouTube Shorts bottom UI overlay
+  let captionFontSize = 24;
+  let captionCharsPerLine = 58;
+  let captionLineStep = 32;
+  let captionLines = wrapAllLines(segment.narrationText, captionCharsPerLine);
+  if (captionLines.length > 6) {
+    captionFontSize = 21;
+    captionCharsPerLine = 66;
+    captionLineStep = 28;
+    captionLines = wrapAllLines(segment.narrationText, captionCharsPerLine);
+  }
+  if (captionLines.length > 8) {
+    captionFontSize = 18;
+    captionCharsPerLine = 76;
+    captionLineStep = 24;
+    captionLines = wrapAllLines(segment.narrationText, captionCharsPerLine);
+  }
+  const captionStartY = 1300;
+  const captionSvg = captionLines
+    .map(
+      (cLine, idx) =>
+        `<text x="72" y="${captionStartY + idx * captionLineStep}" fill="#94A3B8" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${captionFontSize}">${escapeXml(cLine)}</text>`,
+    )
+    .join('\n');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090E1A"/>
+      <stop offset="100%" stop-color="#111A2E"/>
+    </linearGradient>
+    <linearGradient id="barGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#DC2626"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1920" fill="url(#bgGrad)"/>
+  <g stroke="#1E293B" stroke-width="1" opacity="0.45">
+    <line x1="72" y1="0" x2="72" y2="1920"/>
+    <line x1="1008" y1="0" x2="1008" y2="1920"/>
+    <line x1="0" y1="185" x2="1080" y2="185"/>
+    <line x1="0" y1="1256" x2="1080" y2="1256"/>
+  </g>
+  <rect x="72" y="114" width="14" height="30" rx="3" fill="#EF4444"/>
+  <text x="102" y="139" fill="#F8FAFC" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="28" font-weight="700" letter-spacing="1">DEVCAST DAILY</text>
+  <text x="1008" y="139" text-anchor="end" fill="#64748B" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="22">${escapeXml(dateStr)}</text>
+
+  <text x="72" y="255" fill="#94A3B8" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="22" font-weight="600">${escapeXml(kickerText)}</text>
+
+  ${headlineSvg}
+  ${bulletsSvgParts.join('\n  ')}
+
+  <rect x="72" y="1226" width="936" height="8" rx="4" fill="#1E293B"/>
+  <rect x="72" y="1226" width="${progressWidth}" height="8" rx="4" fill="url(#barGrad)"/>
+
+  ${captionSvg}
+</svg>`;
+}
+
+export function buildSlideSvg(
+  segment: ScriptSegment,
+  totalStories: number,
+  dateStr: string,
+  format: VideoFormat = 'landscape',
+): string {
+  if (format === 'short') {
+    return buildVerticalSlideSvg(segment, totalStories, dateStr);
+  }
   const isStory = segment.kind === 'story';
   const progressRatio = Math.min(1, Math.max(0.08, (segment.index + 1) / (totalStories + 2)));
   const progressWidth = Math.round(1680 * progressRatio);
@@ -167,8 +310,50 @@ export function buildSlideSvg(
 </svg>`;
 }
 
-function buildThumbnailSvg(title: string, dateStr: string, storyCount: number): string {
-  const cleanTitle = title.replace(/^Dev News \([^)]+\):\s*/i, '');
+function buildThumbnailSvg(
+  title: string,
+  dateStr: string,
+  storyCount: number,
+  format: VideoFormat = 'landscape',
+): string {
+  const cleanTitle = title
+    .replace(/^Dev News \([^)]+\):\s*/i, '')
+    .replace(/\s*#Shorts$/i, '')
+    .trim();
+
+  if (format === 'short') {
+    let fontSize = 58;
+    let lines = wrapAllLines(cleanTitle, 18);
+    if (lines.length > 4) {
+      fontSize = 48;
+      lines = wrapAllLines(cleanTitle, 22);
+    }
+    const lineStep = fontSize + 18;
+    const startY = 390;
+    const textSvg = lines
+      .map(
+        (line, idx) =>
+          `<text x="64" y="${startY + idx * lineStep}" fill="#FFFFFF" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="700">${escapeXml(line)}</text>`,
+      )
+      .join('\n');
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
+  <defs>
+    <linearGradient id="thumbBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090E1A"/>
+      <stop offset="100%" stop-color="#172036"/>
+    </linearGradient>
+  </defs>
+  <rect width="720" height="1280" fill="url(#thumbBg)"/>
+  <rect x="0" y="0" width="720" height="12" fill="#EF4444"/>
+  <rect x="64" y="130" width="248" height="48" rx="6" fill="#EF4444"/>
+  <text x="188" y="162" text-anchor="middle" fill="#FFFFFF" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="24" font-weight="700">DEVCAST DAILY</text>
+  <text x="64" y="232" fill="#94A3B8" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="22">${escapeXml(dateStr)} · ${storyCount} STORIES · 9:16</text>
+  ${textSvg}
+  <text x="64" y="1090" fill="#64748B" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="20">HACKER NEWS · DEV.TO · LOBSTERS · GITHUB</text>
+</svg>`;
+  }
+
   let fontSize = 74;
   let lines = wrapAllLines(cleanTitle, 25);
   if (lines.length > 3) {
@@ -238,7 +423,11 @@ async function synthesizeWithEdgeTts(
 }
 
 async function synthesizeWithFlite(text: string, outMp3Path: string): Promise<void> {
-  const safeText = text.replace(/['"`\\:;]/g, ' ').replace(/\s+/g, ' ').trim();
+  const safeText =
+    text
+      .replace(/['"`\\:;=\[\],]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'DevCast Daily update.';
   await execFileAsync('ffmpeg', [
     '-y',
     '-f',
@@ -277,6 +466,12 @@ export async function renderEpisodeVideo(
   fs.mkdirSync(workDir, { recursive: true });
   fs.mkdirSync(VIDEOS_DIR, { recursive: true });
 
+  const isShort = script.format === 'short';
+  const targetWidth = isShort ? 1080 : 1920;
+  const targetHeight = isShort ? 1920 : 1080;
+  const segmentPadSec = isShort ? 0.35 : 0.65;
+  const resolutionLabel = isShort ? '9:16 Short' : '1080p';
+
   const totalStories = script.segments.filter((s) => s.kind === 'story').length;
   let usedFliteFallback = false;
   const segmentMp4s: string[] = [];
@@ -302,15 +497,19 @@ export async function renderEpisodeVideo(
       }
 
       const rawDuration = await getAudioDurationSec(audioPath);
-      const paddedDuration = Number((rawDuration + 0.65).toFixed(2));
+      const paddedDuration = Number((rawDuration + segmentPadSec).toFixed(2));
       totalDuration += paddedDuration;
       updatedSegments.push({ ...seg, durationSec: paddedDuration });
 
       const svgPath = path.join(workDir, `slide_${i}.svg`);
       const pngPath = path.join(workDir, `slide_${i}.png`);
-      fs.writeFileSync(svgPath, buildSlideSvg(seg, totalStories, dateStr), 'utf8');
+      fs.writeFileSync(
+        svgPath,
+        buildSlideSvg(seg, totalStories, dateStr, script.format),
+        'utf8',
+      );
 
-      // Render crisp 1920x1080 PNG from SVG via ffmpeg librsvg
+      // Render crisp PNG from SVG via ffmpeg librsvg
       await execFileAsync('ffmpeg', ['-y', '-i', svgPath, pngPath, '-loglevel', 'error']);
 
       // Render individual segment video with subtle ambient pad and clean fade
@@ -318,7 +517,7 @@ export async function renderEpisodeVideo(
       onProgress?.(
         'rendering_video',
         65 + Math.round((i / script.segments.length) * 20),
-        `Encoding 1080p segment ${i + 1}/${script.segments.length}`,
+        `Encoding ${resolutionLabel} segment ${i + 1}/${script.segments.length}`,
       );
 
       await execFileAsync('ffmpeg', [
@@ -336,7 +535,7 @@ export async function renderEpisodeVideo(
         '-i',
         `aevalsrc=0.012*sin(2*PI*110*t)+0.008*sin(2*PI*164.81*t)+0.006*sin(2*PI*220*t):s=44100:d=${paddedDuration}`,
         '-filter_complex',
-        `[0:v]scale=1920:1080,fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0.3, paddedDuration - 0.25)}:d=0.25[v];[1:a]aresample=44100,apad=pad_dur=0.65,atrim=0:${paddedDuration}[voice];[2:a]afade=t=in:st=0:d=0.4,afade=t=out:st=${Math.max(0.4, paddedDuration - 0.4)}:d=0.4[bed];[voice][bed]amix=inputs=2:duration=first:dropout_transition=0[a]`,
+        `[0:v]scale=${targetWidth}:${targetHeight},fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0.3, paddedDuration - 0.25)}:d=0.25[v];[1:a]aresample=44100,apad=pad_dur=${segmentPadSec},atrim=0:${paddedDuration}[voice];[2:a]afade=t=in:st=0:d=0.3,afade=t=out:st=${Math.max(0.35, paddedDuration - 0.3)}:d=0.3[bed];[voice][bed]amix=inputs=2:duration=first:dropout_transition=0[a]`,
         '-map',
         '[v]',
         '-map',
@@ -365,8 +564,8 @@ export async function renderEpisodeVideo(
       segmentMp4s.push(segMp4Path);
     }
 
-    // 2. Concatenate all segments into final faststart 1080p MP4
-    onProgress?.('rendering_video', 88, 'Assembling final 1080p MP4 master...');
+    // 2. Concatenate all segments into final faststart MP4
+    onProgress?.('rendering_video', 88, `Assembling final ${resolutionLabel} MP4 master...`);
     const concatListPath = path.join(workDir, 'concat.txt');
     const concatBody = segmentMp4s.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n');
     fs.writeFileSync(concatListPath, concatBody, 'utf8');
@@ -391,13 +590,13 @@ export async function renderEpisodeVideo(
       'error',
     ]);
 
-    // 3. Generate 1280x720 JPG YouTube thumbnail
+    // 3. Generate JPG thumbnail matching video aspect ratio
     const thumbSvgPath = path.join(workDir, 'thumb.svg');
     const thumbnailFilename = `thumb_${episodeId}.jpg`;
     const finalThumbPath = path.resolve(VIDEOS_DIR, thumbnailFilename);
     fs.writeFileSync(
       thumbSvgPath,
-      buildThumbnailSvg(script.youtubeTitle, dateStr, totalStories),
+      buildThumbnailSvg(script.youtubeTitle, dateStr, totalStories, script.format),
       'utf8',
     );
     await execFileAsync('ffmpeg', [

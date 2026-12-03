@@ -8,6 +8,7 @@ import { fetchDevNews } from './server/newsFetcher.ts';
 import {
   getPipelineProgress,
   runFullPipeline,
+  runScheduledDailyJob,
   startDailyScheduler,
   uploadExistingEpisode,
 } from './server/pipeline.ts';
@@ -80,6 +81,13 @@ async function bootstrap() {
       ) {
         patch.peakSlot = body.peakSlot;
       }
+      if (
+        body.dailyFormat === 'landscape' ||
+        body.dailyFormat === 'short' ||
+        body.dailyFormat === 'both'
+      ) {
+        patch.dailyFormat = body.dailyFormat;
+      }
       if (typeof body.hourUtc === 'number' && body.hourUtc >= 0 && body.hourUtc <= 23) {
         patch.hourUtc = Math.floor(body.hourUtc);
       }
@@ -129,7 +137,11 @@ async function bootstrap() {
 
   // 4. Trigger Full Video Creation + Upload Pipeline Manually
   app.post('/api/pipeline/run', async (req, res) => {
-    const body = (req.body || {}) as { storyIds?: string[]; skipUpload?: boolean };
+    const body = (req.body || {}) as {
+      storyIds?: string[];
+      skipUpload?: boolean;
+      format?: 'landscape' | 'short';
+    };
     if (getPipelineProgress().running) {
       res.status(409).json({ error: 'Pipeline is already running.' });
       return;
@@ -137,6 +149,7 @@ async function bootstrap() {
     // Kick off asynchronously so frontend polls live progress cleanly
     void runFullPipeline({
       trigger: 'manual',
+      format: body.format === 'short' ? 'short' : 'landscape',
       storyIds: Array.isArray(body.storyIds) ? body.storyIds : undefined,
       skipUpload: Boolean(body.skipUpload),
     }).catch((err) => {
@@ -181,7 +194,7 @@ async function bootstrap() {
       return;
     }
 
-    void runFullPipeline({ trigger: 'scheduled' }).catch((err) => {
+    void runScheduledDailyJob().catch((err) => {
       console.error('External cron pipeline error:', err);
     });
     res.status(202).json({ started: true, pipeline: getPipelineProgress() });
@@ -268,6 +281,17 @@ async function bootstrap() {
     res.json({ youtube: getPublicYouTubeStatus() });
   });
 
+  const safeJsonForHtmlScript = (value: unknown): string =>
+    JSON.stringify(value).replace(/</g, '\\u003c');
+
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const handleOAuthCallbackRoute = async (req: express.Request, res: express.Response) => {
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const state = typeof req.query.state === 'string' ? req.query.state : '';
@@ -277,10 +301,10 @@ async function bootstrap() {
       res.status(400).send(`
         <html><body style="font-family:sans-serif;background:#0B111E;color:#f8fafc;padding:32px;">
           <h2>YouTube Authorization Cancelled</h2>
-          <p>${oauthError.replace(/[<>&"]/g, '')}</p>
+          <p>${escapeHtml(oauthError)}</p>
           <script>
             if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${JSON.stringify(oauthError)} }, '*');
+              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${safeJsonForHtmlScript(oauthError)} }, '*');
               setTimeout(() => window.close(), 1200);
             }
           </script>
@@ -297,7 +321,7 @@ async function bootstrap() {
           <p>Offline upload access is active. You can close this window.</p>
           <script>
             if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', youtube: ${JSON.stringify(youtube)} }, '*');
+              window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', youtube: ${safeJsonForHtmlScript(youtube)} }, '*');
               window.close();
             } else {
               window.location.href = '/';
@@ -310,10 +334,10 @@ async function bootstrap() {
       res.status(400).send(`
         <html><body style="font-family:sans-serif;background:#0B111E;color:#f8fafc;padding:32px;">
           <h2>YouTube Connection Failed</h2>
-          <p>${message.replace(/[<>&"]/g, '')}</p>
+          <p>${escapeHtml(message)}</p>
           <script>
             if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${JSON.stringify(message)} }, '*');
+              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: ${safeJsonForHtmlScript(message)} }, '*');
             }
           </script>
         </body></html>
@@ -322,6 +346,10 @@ async function bootstrap() {
   };
 
   app.get(['/auth/callback', '/auth/callback/'], handleOAuthCallbackRoute);
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   // 8. Mount Vite Middleware in Dev, Static Dist in Production
   const isProd = process.env.NODE_ENV === 'production';

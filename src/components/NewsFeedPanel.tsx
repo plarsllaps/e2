@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ExternalLink, RefreshCw, Search, Play } from 'lucide-react';
-import type { NewsItem, NewsSourceId } from '../types';
+import { ExternalLink, RefreshCw, Search, Play, Smartphone } from 'lucide-react';
+import type { NewsItem, NewsSourceId, VideoFormat } from '../types';
 
 interface NewsFeedPanelProps {
   items: NewsItem[];
@@ -9,7 +9,7 @@ interface NewsFeedPanelProps {
   isRefreshing: boolean;
   isPipelineRunning: boolean;
   onRefreshNews: () => Promise<void>;
-  onGenerateFromSelection: (storyIds: string[]) => Promise<void>;
+  onGenerateFromSelection: (storyIds: string[], format: VideoFormat) => Promise<void>;
 }
 
 function isSafeHttpUrl(raw: string): boolean {
@@ -50,14 +50,21 @@ export function NewsFeedPanel({
     });
   }, [items, sourceFilter, searchQuery]);
 
+  const activeSelectedIds = useMemo(() => {
+    const validIds = new Set(items.map((item) => item.id));
+    return selectedIds.filter((id) => validIds.has(id));
+  }, [items, selectedIds]);
+
   const toggleSelect = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : prev.length < 8
-          ? [...prev, id]
-          : prev,
-    );
+    setSelectedIds((prev) => {
+      const validIds = new Set(items.map((item) => item.id));
+      const clean = prev.filter((item) => validIds.has(item));
+      return clean.includes(id)
+        ? clean.filter((item) => item !== id)
+        : clean.length < 8
+          ? [...clean, id]
+          : clean;
+    });
   };
 
   return (
@@ -93,12 +100,23 @@ export function NewsFeedPanel({
 
           <button
             type="button"
-            onClick={() => onGenerateFromSelection(selectedIds)}
-            disabled={isPipelineRunning || selectedIds.length === 0}
+            onClick={() => onGenerateFromSelection(activeSelectedIds, 'short')}
+            disabled={isPipelineRunning || activeSelectedIds.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+            title="Uses up to top 3 selected stories for a sub-60s 9:16 vertical Short"
+          >
+            <Smartphone className="h-3.5 w-3.5 text-red-400" />
+            9:16 Short ({Math.min(3, activeSelectedIds.length)})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onGenerateFromSelection(activeSelectedIds, 'landscape')}
+            disabled={isPipelineRunning || activeSelectedIds.length === 0}
             className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Play className="h-3.5 w-3.5" />
-            Generate From Selected ({selectedIds.length})
+            16:9 Video ({activeSelectedIds.length})
           </button>
         </div>
       </div>
@@ -163,11 +181,11 @@ export function NewsFeedPanel({
       ) : (
         <div className="mt-4 divide-y divide-slate-800/80">
           {filteredItems.map((item, idx) => {
-            const isSelected = selectedIds.includes(item.id);
-            const isAutoPick = selectedIds.length === 0 && idx < maxStories;
+            const isSelected = activeSelectedIds.includes(item.id);
+            const isAutoPick = activeSelectedIds.length === 0 && idx < maxStories;
             return (
               <div
-                key={item.id}
+                key={`${item.id}-${idx}`}
                 className="flex items-start justify-between gap-4 py-3.5 transition-colors hover:bg-slate-900/40"
               >
                 <div className="flex items-start gap-3 min-w-0">

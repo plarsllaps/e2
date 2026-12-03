@@ -11,6 +11,7 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
   enabled: true,
   scheduleMode: 'peak_youtube',
   peakSlot: 'auto',
+  dailyFormat: 'landscape',
   hourUtc: 19,
   minuteUtc: 0,
   privacyStatus: 'public',
@@ -72,6 +73,33 @@ export function loadStore(): StoreData {
   try {
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<StoreData>;
+    let needsSave = false;
+
+    const rawEpisodes = Array.isArray(parsed.episodes) ? parsed.episodes : [];
+    const episodes = rawEpisodes.map((ep) => {
+      if (ep.status === 'rendering' || ep.status === 'uploading') {
+        needsSave = true;
+        return {
+          ...ep,
+          status: 'failed' as const,
+          uploadStatus: ep.uploadStatus === 'uploading' ? ('failed' as const) : ep.uploadStatus,
+          errorMessage: ep.errorMessage || 'Interrupted by server restart',
+        };
+      }
+      return ep;
+    });
+
+    const rawItems = Array.isArray(parsed.newsCache?.items) ? parsed.newsCache.items : [];
+    const seenIds = new Set<string>();
+    const dedupedItems = rawItems.filter((item) => {
+      if (!item?.id || seenIds.has(item.id)) {
+        needsSave = true;
+        return false;
+      }
+      seenIds.add(item.id);
+      return true;
+    });
+
     cachedStore = {
       schedule: {
         ...DEFAULT_SCHEDULE,
@@ -82,12 +110,15 @@ export function loadStore(): StoreData {
         },
       },
       youtubeTokens: parsed.youtubeTokens ?? null,
-      episodes: Array.isArray(parsed.episodes) ? parsed.episodes : [],
+      episodes,
       newsCache: {
         fetchedAt: parsed.newsCache?.fetchedAt ?? null,
-        items: Array.isArray(parsed.newsCache?.items) ? parsed.newsCache.items : [],
+        items: dedupedItems,
       },
     };
+    if (needsSave) {
+      saveStore(cachedStore);
+    }
   } catch {
     cachedStore = createInitialStore();
   }

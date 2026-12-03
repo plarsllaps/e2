@@ -3,7 +3,7 @@ import cron from 'node-cron';
 import { fetchDevNews } from './newsFetcher.ts';
 import { generateEpisodeScript } from './scriptGenerator.ts';
 import { loadStore, saveStore, updateSchedule, upsertEpisode } from './store.ts';
-import type { Episode, PipelineProgress } from './types.ts';
+import type { Episode, PipelineProgress, VideoFormat } from './types.ts';
 import { renderEpisodeVideo } from './videoRenderer.ts';
 import { getPublicYouTubeStatus, uploadEpisodeToYouTube } from './youtubeService.ts';
 
@@ -28,13 +28,17 @@ function getTodayUtcDateStr(d = new Date()): string {
 
 export async function runFullPipeline(options: {
   trigger: 'scheduled' | 'manual';
+  format?: VideoFormat;
   storyIds?: string[];
   skipUpload?: boolean;
+  markScheduleDone?: boolean;
 }): Promise<Episode> {
   if (progress.running) {
     throw new Error('A video pipeline run is already in progress.');
   }
 
+  const format: VideoFormat = options.format === 'short' ? 'short' : 'landscape';
+  const isShort = format === 'short';
   const now = new Date();
   const dateStr = getTodayUtcDateStr(now);
   const episodeId = `${dateStr}_${crypto.randomBytes(3).toString('hex')}`;
@@ -44,13 +48,18 @@ export async function runFullPipeline(options: {
   setProgress({
     running: true,
     trigger: options.trigger,
+    format,
     stage: 'fetching_news',
     progressPct: 8,
-    message: 'Fetching zero-cost developer news feeds...',
+    message: isShort
+      ? 'Fetching developer news for 9:16 short...'
+      : 'Fetching zero-cost developer news feeds...',
     startedAt: now.toISOString(),
     episodeId,
     error: undefined,
   });
+
+  let draftEpisode: Episode | null = null;
 
   try {
     // 1. Fetch or select stories
@@ -69,7 +78,10 @@ export async function runFullPipeline(options: {
         selectedStories = matched;
       }
     }
-    selectedStories = selectedStories.slice(0, Math.min(8, Math.max(2, schedule.maxStories)));
+    const maxCount = isShort
+      ? Math.min(3, Math.max(1, selectedStories.length))
+      : Math.min(8, Math.max(2, schedule.maxStories));
+    selectedStories = selectedStories.slice(0, maxCount);
     if (selectedStories.length === 0) {
       throw new Error('No developer news articles could be retrieved from public feeds.');
     }
@@ -78,14 +90,17 @@ export async function runFullPipeline(options: {
     setProgress({
       stage: 'writing_script',
       progressPct: 20,
-      message: `Writing broadcast script for ${selectedStories.length} developer stories...`,
+      message: isShort
+        ? `Writing <60s short script for ${selectedStories.length} stories...`
+        : `Writing broadcast script for ${selectedStories.length} developer stories...`,
     });
-    const script = await generateEpisodeScript(selectedStories, now);
+    const script = await generateEpisodeScript(selectedStories, now, format);
 
-    const draftEpisode: Episode = {
+    draftEpisode = {
       id: episodeId,
       dateStr,
       trigger: options.trigger,
+      format,
       title: script.youtubeTitle,
       description: script.youtubeDescription,
       tags: script.tags,
@@ -128,10 +143,7 @@ export async function runFullPipeline(options: {
 
     // 4. Autonomous YouTube Upload (if connected & enabled)
     const ytStatus = getPublicYouTubeStatus();
-    const shouldUpload =
-      !options.skipUpload &&
-      (options.trigger === 'scheduled' ? schedule.autoUpload : schedule.autoUpload) &&
-      ytStatus.connected;
+    const shouldUpload = !options.skipUpload && schedule.autoUpload && ytStatus.connected;
 
     if (shouldUpload) {
       setProgress({
@@ -167,8 +179,13 @@ export async function runFullPipeline(options: {
       upsertEpisode(renderedEpisode);
     }
 
+    const shouldMarkDate =
+      options.markScheduleDone !== undefined
+        ? options.markScheduleDone
+        : options.trigger === 'scheduled';
+
     updateSchedule({
-      ...(options.trigger === 'scheduled' ? { lastRunDateUtc: dateStr } : {}),
+      ...(shouldMarkDate ? { lastRunDateUtc: dateStr } : {}),
       lastRunAt: new Date().toISOString(),
     });
 
@@ -178,13 +195,23 @@ export async function runFullPipeline(options: {
       progressPct: 100,
       message:
         renderedEpisode.uploadStatus === 'uploaded'
-          ? 'Daily video generated and uploaded to YouTube.'
-          : '1080p video rendered locally.',
+          ? isShort
+            ? '9:16 Short generated and uploaded to YouTube.'
+            : 'Daily video generated and uploaded to YouTube.'
+          : isShort
+            ? '9:16 Short rendered locally.'
+            : '1080p video rendered locally.',
     });
 
     return renderedEpisode;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (draftEpisode && draftEpisode.status === 'rendering') {
+      draftEpisode.status = 'failed';
+      draftEpisode.uploadStatus = 'failed';
+      draftEpisode.errorMessage = message;
+      upsertEpisode(draftEpisode);
+    }
     setProgress({
       running: false,
       stage: 'failed',
@@ -247,6 +274,29 @@ function resolveTargetUtcForDate(
   return { hourUtc: schedule.hourUtc, minuteUtc: schedule.minuteUtc };
 }
 
+export async function runScheduledDailyJob(): Promise<void> {
+  if (progress.running) return;
+  const { schedule } = loadStore();
+  if (schedule.dailyFormat === 'both') {
+    await runFullPipeline({
+      trigger: 'scheduled',
+      format: 'landscape',
+      markScheduleDone: false,
+    });
+    await runFullPipeline({
+      trigger: 'scheduled',
+      format: 'short',
+      markScheduleDone: true,
+    });
+  } else {
+    await runFullPipeline({
+      trigger: 'scheduled',
+      format: schedule.dailyFormat === 'short' ? 'short' : 'landscape',
+      markScheduleDone: true,
+    });
+  }
+}
+
 async function checkAndRunScheduledJob() {
   if (progress.running) return;
   const store = loadStore();
@@ -267,9 +317,9 @@ async function checkAndRunScheduledJob() {
     const ytConnected = getPublicYouTubeStatus().connected;
     const isExactWindow = nowMinutesUtc - targetMinutesUtc <= 5;
     if (ytConnected || isExactWindow) {
-      console.log(`[DevCast Scheduler] Starting autonomous daily run for ${todayUtc}...`);
+      console.log(`[DevCast Scheduler] Starting autonomous daily run (${schedule.dailyFormat}) for ${todayUtc}...`);
       try {
-        await runFullPipeline({ trigger: 'scheduled' });
+        await runScheduledDailyJob();
       } catch (err) {
         console.error('[DevCast Scheduler] Autonomous daily run failed:', err);
       }

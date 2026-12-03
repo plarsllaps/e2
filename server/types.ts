@@ -27,7 +27,11 @@ export interface ScriptSegment {
   durationSec?: number;
 }
 
+export type VideoFormat = 'landscape' | 'short';
+export type DailyPublishFormat = 'landscape' | 'short' | 'both';
+
 export interface EpisodeScript {
+  format: VideoFormat;
   youtubeTitle: string;
   youtubeDescription: string;
   tags: string[];
@@ -53,6 +57,7 @@ export interface Episode {
   id: string;
   dateStr: string;
   trigger: 'scheduled' | 'manual';
+  format?: VideoFormat;
   title: string;
   description: string;
   tags: string[];
@@ -83,6 +88,7 @@ export interface ScheduleConfig {
   enabled: boolean;
   scheduleMode: ScheduleMode;
   peakSlot: PeakYouTubeSlot;
+  dailyFormat: DailyPublishFormat;
   hourUtc: number;
   minuteUtc: number;
   privacyStatus: 'public' | 'unlisted' | 'private';
@@ -126,6 +132,7 @@ export interface PublicYouTubeStatus {
 export interface PipelineProgress {
   running: boolean;
   trigger?: 'scheduled' | 'manual';
+  format?: VideoFormat;
   stage: 'idle' | 'fetching_news' | 'writing_script' | 'synthesizing_audio' | 'rendering_video' | 'uploading_youtube' | 'completed' | 'failed';
   progressPct: number;
   message: string;
