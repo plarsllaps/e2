@@ -168,7 +168,7 @@ export async function runFullPipeline(options: {
     }
 
     updateSchedule({
-      lastRunDateUtc: dateStr,
+      ...(options.trigger === 'scheduled' ? { lastRunDateUtc: dateStr } : {}),
       lastRunAt: new Date().toISOString(),
     });
 
