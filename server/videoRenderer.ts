@@ -17,38 +17,29 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
-  const words = text.replace(/\s+/g, ' ').trim().split(' ');
+function wrapAllLines(text: string, maxCharsPerLine: number): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length === 0) return [];
   const lines: string[] = [];
   let current = '';
 
   for (const word of words) {
     if (!current) {
       current = word;
-    } else if ((current + ' ' + word).length <= maxChars) {
-      current += ' ' + word;
+    } else if (`${current} ${word}`.length <= maxCharsPerLine) {
+      current = `${current} ${word}`;
     } else {
       lines.push(current);
       current = word;
-      if (lines.length === maxLines - 1) {
-        break;
-      }
     }
   }
-  if (current && lines.length < maxLines) {
+  if (current) {
     lines.push(current);
-  }
-  if (lines.length === maxLines) {
-    const consumedWords = lines.join(' ').split(' ').length;
-    if (consumedWords < words.length) {
-      const last = lines[maxLines - 1];
-      lines[maxLines - 1] = last.length > maxChars - 3 ? `${last.slice(0, maxChars - 3)}...` : `${last}...`;
-    }
   }
   return lines;
 }
 
-function buildSlideSvg(
+export function buildSlideSvg(
   segment: ScriptSegment,
   totalStories: number,
   dateStr: string,
@@ -61,38 +52,84 @@ function buildSlideSvg(
     ? `${String(segment.index).padStart(2, '0')} / ${String(totalStories).padStart(2, '0')}  ·  ${segment.sourceLabel.toUpperCase()}  ·  ${segment.domain}`
     : `${segment.tag}  ·  ${dateStr}`;
 
-  const headlineLines = wrapLines(segment.headline, 38, 3);
-  const headlineYStart = headlineLines.length <= 2 ? 360 : 320;
+  // Adaptive headline sizing so full headline fits cleanly without truncation
+  let headlineFontSize = 54;
+  let headlineCharsPerLine = 52;
+  let headlineLines = wrapAllLines(segment.headline, headlineCharsPerLine);
+  if (headlineLines.length > 2) {
+    headlineFontSize = 46;
+    headlineCharsPerLine = 60;
+    headlineLines = wrapAllLines(segment.headline, headlineCharsPerLine);
+  }
+  const headlineLineStep = headlineFontSize + 12;
+  const headlineYStart = headlineLines.length <= 1 ? 295 : 265;
   const headlineSvg = headlineLines
     .map(
       (line, idx) =>
-        `<text x="120" y="${headlineYStart + idx * 78}" fill="#F8FAFC" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="62" font-weight="700">${escapeXml(line)}</text>`,
+        `<text x="120" y="${headlineYStart + idx * headlineLineStep}" fill="#F8FAFC" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${headlineFontSize}" font-weight="700">${escapeXml(line)}</text>`,
     )
     .join('\n');
 
-  const bulletsStartY = headlineYStart + headlineLines.length * 78 + 56;
+  // Adaptive bullet sizing so all 3 bullets render completely above the progress bar
+  const bullets = segment.bullets.slice(0, 3);
+  const bulletsStartY = headlineYStart + headlineLines.length * headlineLineStep + 34;
+  const maxBulletsEndY = 845;
+
+  let bulletFontSize = 26;
+  let bulletCharsPerLine = 104;
+  let bulletLineStep = 34;
+  let bulletGap = 20;
+  let wrappedBullets = bullets.map((b) => wrapAllLines(b, bulletCharsPerLine));
+
+  const measureBulletsHeight = (items: string[][], lineStep: number, gap: number) =>
+    items.reduce((acc, lines) => acc + Math.max(1, lines.length) * lineStep + gap, 0);
+
+  if (bulletsStartY + measureBulletsHeight(wrappedBullets, bulletLineStep, bulletGap) > maxBulletsEndY) {
+    bulletFontSize = 23;
+    bulletCharsPerLine = 116;
+    bulletLineStep = 30;
+    bulletGap = 15;
+    wrappedBullets = bullets.map((b) => wrapAllLines(b, bulletCharsPerLine));
+  }
+  if (bulletsStartY + measureBulletsHeight(wrappedBullets, bulletLineStep, bulletGap) > maxBulletsEndY) {
+    bulletFontSize = 20;
+    bulletCharsPerLine = 132;
+    bulletLineStep = 26;
+    bulletGap = 12;
+    wrappedBullets = bullets.map((b) => wrapAllLines(b, bulletCharsPerLine));
+  }
+
   let bulletCursorY = bulletsStartY;
   const bulletsSvgParts: string[] = [];
-
-  segment.bullets.slice(0, 3).forEach((bullet, bIdx) => {
-    const bLines = wrapLines(bullet, 68, 2);
+  wrappedBullets.forEach((bLines, bIdx) => {
     const numLabel = `0${bIdx + 1}`;
     bulletsSvgParts.push(
-      `<text x="120" y="${bulletCursorY}" fill="#EF4444" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="24" font-weight="600">${numLabel}</text>`,
+      `<text x="120" y="${bulletCursorY}" fill="#EF4444" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="${Math.max(18, bulletFontSize - 4)}" font-weight="600">${numLabel}</text>`,
     );
     bLines.forEach((bLine, lineIdx) => {
       bulletsSvgParts.push(
-        `<text x="180" y="${bulletCursorY + lineIdx * 38}" fill="#CBD5E1" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="30" font-weight="400">${escapeXml(bLine)}</text>`,
+        `<text x="176" y="${bulletCursorY + lineIdx * bulletLineStep}" fill="#CBD5E1" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${bulletFontSize}" font-weight="400">${escapeXml(bLine)}</text>`,
       );
     });
-    bulletCursorY += bLines.length * 38 + 26;
+    bulletCursorY += Math.max(1, bLines.length) * bulletLineStep + bulletGap;
   });
 
-  const captionLines = wrapLines(segment.narrationText, 92, 2);
+  // Adaptive bottom narration caption so the entire spoken script fits without truncation
+  let captionFontSize = 20;
+  let captionCharsPerLine = 134;
+  let captionLineStep = 26;
+  let captionLines = wrapAllLines(segment.narrationText, captionCharsPerLine);
+  if (captionLines.length > 4) {
+    captionFontSize = 18;
+    captionCharsPerLine = 150;
+    captionLineStep = 23;
+    captionLines = wrapAllLines(segment.narrationText, captionCharsPerLine);
+  }
+  const captionStartY = captionLines.length <= 3 ? 940 : 928;
   const captionSvg = captionLines
     .map(
       (cLine, idx) =>
-        `<text x="120" y="${966 + idx * 32}" fill="#94A3B8" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="24">${escapeXml(cLine)}</text>`,
+        `<text x="120" y="${captionStartY + idx * captionLineStep}" fill="#94A3B8" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${captionFontSize}">${escapeXml(cLine)}</text>`,
     )
     .join('\n');
 
@@ -112,31 +149,38 @@ function buildSlideSvg(
     <line x1="120" y1="0" x2="120" y2="1080"/>
     <line x1="1800" y1="0" x2="1800" y2="1080"/>
     <line x1="0" y1="130" x2="1920" y2="130"/>
-    <line x1="0" y1="905" x2="1920" y2="905"/>
+    <line x1="0" y1="896" x2="1920" y2="896"/>
   </g>
   <rect x="120" y="64" width="14" height="28" rx="3" fill="#EF4444"/>
   <text x="148" y="87" fill="#F8FAFC" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="26" font-weight="700" letter-spacing="1">DEVCAST DAILY</text>
   <text x="1800" y="87" text-anchor="end" fill="#64748B" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="22">${escapeXml(dateStr)}</text>
 
-  <text x="120" y="218" fill="#94A3B8" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="24" font-weight="600">${escapeXml(kickerText)}</text>
+  <text x="120" y="206" fill="#94A3B8" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="23" font-weight="600">${escapeXml(kickerText)}</text>
 
   ${headlineSvg}
   ${bulletsSvgParts.join('\n  ')}
 
-  <rect x="120" y="876" width="1680" height="6" rx="3" fill="#1E293B"/>
-  <rect x="120" y="876" width="${progressWidth}" height="6" rx="3" fill="url(#barGrad)"/>
+  <rect x="120" y="868" width="1680" height="6" rx="3" fill="#1E293B"/>
+  <rect x="120" y="868" width="${progressWidth}" height="6" rx="3" fill="url(#barGrad)"/>
 
   ${captionSvg}
 </svg>`;
 }
 
 function buildThumbnailSvg(title: string, dateStr: string, storyCount: number): string {
-  const lines = wrapLines(title.replace(/^Dev News \([^)]+\):\s*/i, ''), 24, 3);
-  const startY = lines.length <= 2 ? 270 : 225;
+  const cleanTitle = title.replace(/^Dev News \([^)]+\):\s*/i, '');
+  let fontSize = 74;
+  let lines = wrapAllLines(cleanTitle, 25);
+  if (lines.length > 3) {
+    fontSize = 60;
+    lines = wrapAllLines(cleanTitle, 31);
+  }
+  const lineStep = fontSize + 18;
+  const startY = lines.length <= 2 ? 270 : 220;
   const textSvg = lines
     .map(
       (line, idx) =>
-        `<text x="90" y="${startY + idx * 96}" fill="#FFFFFF" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="78" font-weight="700">${escapeXml(line)}</text>`,
+        `<text x="90" y="${startY + idx * lineStep}" fill="#FFFFFF" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="700">${escapeXml(line)}</text>`,
     )
     .join('\n');
 

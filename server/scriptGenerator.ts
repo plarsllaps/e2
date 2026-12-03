@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { EpisodeScript, NewsItem, ScriptSegment } from './types.ts';
 
 function formatDateLabel(date: Date): string {
@@ -10,19 +10,71 @@ function formatDateLabel(date: Date): string {
   });
 }
 
-function splitIntoBullets(text: string, fallbackSource: string): string[] {
-  const cleaned = text.replace(/\s+/g, ' ').trim();
-  const sentences = cleaned
+function splitSentencesSafe(text: string): string[] {
+  const placeholder = '\u0000';
+  const protectedText = text.replace(
+    /\b(U\.S|U\.K|e\.g|i\.e|Dr|Mr|Mrs|Ms|Prof|Inc|Ltd|vs|etc|approx)\.\s+/gi,
+    `$1${placeholder} `,
+  );
+  return protectedText
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 12);
-  if (sentences.length >= 2) {
-    return sentences.slice(0, 3).map((s) => (s.length > 110 ? `${s.slice(0, 107)}...` : s));
+    .map((s) => s.replaceAll(placeholder, '.').trim())
+    .filter(Boolean);
+}
+
+function splitIntoBullets(text: string, fallbackSource: string, score: number, comments: number): string[] {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const sentences = splitSentencesSafe(cleaned).filter((s) => s.length > 18);
+
+  const bullets: string[] = [];
+  for (const s of sentences) {
+    if (!bullets.includes(s)) {
+      bullets.push(s);
+    }
+    if (bullets.length === 3) break;
   }
-  return [
-    cleaned.length > 110 ? `${cleaned.slice(0, 107)}...` : cleaned,
-    `Featured today on ${fallbackSource}.`,
-  ];
+
+  if (bullets.length === 0 && cleaned) {
+    bullets.push(cleaned);
+  }
+  if (bullets.length < 2) {
+    bullets.push(`Active engineering discussion on ${fallbackSource} (${score} points, ${comments} comments).`);
+  }
+  if (bullets.length < 3) {
+    bullets.push(`Source: ${fallbackSource} — full technical link included in the description.`);
+  }
+  return bullets.slice(0, 3);
+}
+
+function buildExpandedNarration(story: NewsItem, indexNum: number): string {
+  const cleaned = story.summary.replace(/\s+/g, ' ').trim();
+  const sentences = splitSentencesSafe(cleaned).filter(
+    (s) => s.length >= 25 && /[.!?]$/.test(s),
+  );
+
+  const picked: string[] = [];
+  for (const s of sentences) {
+    if (picked.join(' ').length + s.length > 360 && picked.length > 0) break;
+    picked.push(s);
+    if (picked.length === 3) break;
+  }
+
+  const detailBody = picked.join(' ');
+  const cleanTitle = story.title.replace(/["<>]/g, '').replace(/[.!?]+$/, '');
+  const engagementTail =
+    story.commentsCount > 0
+      ? `This story has drawn ${story.score} points and ${story.commentsCount} comments on ${story.sourceLabel}.`
+      : `This update is featured today on ${story.sourceLabel}.`;
+
+  const isGenericFallback =
+    detailBody.startsWith('Engineering story published on') ||
+    detailBody.startsWith('Systems and software engineering article on');
+
+  if (detailBody && !isGenericFallback) {
+    return `Story ${indexNum}, from ${story.sourceLabel}: ${cleanTitle}. ${detailBody} ${engagementTail}`;
+  }
+
+  return `Story ${indexNum}, from ${story.sourceLabel}: ${cleanTitle}. Published via ${story.domain}, this story is gaining traction across the engineering community today. ${engagementTail}`;
 }
 
 function buildDeterministicScript(stories: NewsItem[], date: Date): EpisodeScript {
@@ -36,19 +88,19 @@ function buildDeterministicScript(stories: NewsItem[], date: Date): EpisodeScrip
       kind: 'intro',
       sourceLabel: 'DevCast Daily',
       domain: 'devcast.daily',
-      headline: `Developer News Briefing · ${dateLabel}`,
+      headline: `Developer News · ${dateLabel}`,
       bullets: [
-        `${stories.length} top engineering stories curated today`,
+        `${stories.length} deep-dive engineering stories curated today`,
         `Sources: ${Array.from(new Set(stories.map((s) => s.sourceLabel))).join(', ')}`,
       ],
-      narrationText: `Welcome to DevCast Daily for ${dateLabel}. Here are the top ${stories.length} developer and software engineering stories trending across the community today.`,
+      narrationText: `Welcome to DevCast Daily for ${dateLabel}. Today we break down ${stories.length} top software engineering stories, releases, and technical discussions trending across the developer community.`,
       tag: 'DAILY BRIEFING',
     },
   ];
 
   stories.forEach((story, idx) => {
     const num = idx + 1;
-    const bullets = splitIntoBullets(story.summary, story.sourceLabel);
+    const bullets = splitIntoBullets(story.summary, story.sourceLabel, story.score, story.commentsCount);
     const cleanTitle = story.title.replace(/["<>]/g, '');
     segments.push({
       index: num,
@@ -58,7 +110,7 @@ function buildDeterministicScript(stories: NewsItem[], date: Date): EpisodeScrip
       domain: story.domain,
       headline: cleanTitle,
       bullets,
-      narrationText: `Story ${num}, from ${story.sourceLabel}: ${cleanTitle}. ${bullets[0]}`,
+      narrationText: buildExpandedNarration(story, num),
       tag: story.tags[0]?.toUpperCase() || 'DEV NEWS',
     });
   });
@@ -70,10 +122,10 @@ function buildDeterministicScript(stories: NewsItem[], date: Date): EpisodeScrip
     domain: 'devcast.daily',
     headline: 'Full Links in Description',
     bullets: [
-      'All original articles linked below',
-      'Automated daily developer briefing',
+      'All original articles & discussions linked below',
+      'New developer news episode published daily',
     ],
-    narrationText: `That wraps up today's developer briefing for ${dateLabel}. Check the video description for direct links to every story, and see you tomorrow.`,
+    narrationText: `That wraps up today's developer news for ${dateLabel}. Every source article and discussion thread is linked in the video description below. Thanks for watching, and see you tomorrow.`,
     tag: 'WRAP UP',
   });
 
@@ -124,16 +176,18 @@ export async function generateEpisodeScript(stories: NewsItem[], date = new Date
     const storyContext = stories
       .map(
         (s, idx) =>
-          `[${idx + 1}] ID=${s.id} | Source=${s.sourceLabel} | Domain=${s.domain} | Score=${s.score} | Title="${s.title}" | Summary="${s.summary}"`,
+          `[${idx + 1}] ID=${s.id} | Source=${s.sourceLabel} | Domain=${s.domain} | Score=${s.score} | Comments=${s.commentsCount} | Title="${s.title}" | ArticleContext="${s.summary}"`,
       )
       .join('\n');
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-      contents: `Create a tight, factual, engaging daily developer news YouTube video script for ${dateLabel} from these stories:\n\n${storyContext}`,
+      contents: `Create a substantive, informative daily developer news YouTube video script for ${dateLabel} from these stories and their article/community context:\n\n${storyContext}`,
       config: {
+        abortSignal: AbortSignal.timeout(20_000),
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction:
-          'You are a concise, authoritative developer news anchor. Keep each story narration crisp (25-40 spoken words, plain spoken English without markdown or symbols), provide 2 short bullet points per slide (max 95 characters each), and craft an accurate, clickable YouTube title under 85 characters.',
+          'You are an experienced software engineering news host. Do NOT just read headlines. For each story, write a rich 55-75 word spoken explanation covering what happened, specific technical details from the ArticleContext, and why it matters to developers (plain spoken English, no markdown or special symbols). Also provide 3 complete-sentence slide bullet points per story without truncating them, and craft an accurate YouTube title under 85 characters.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -213,9 +267,9 @@ export async function generateEpisodeScript(stories: NewsItem[], date = new Date
         bullets:
           generated?.bullets?.length
             ? generated.bullets.slice(0, 3)
-            : splitIntoBullets(story.summary, story.sourceLabel),
+            : splitIntoBullets(story.summary, story.sourceLabel, story.score, story.commentsCount),
         narrationText:
-          generated?.narrationText || `Story ${idx + 1}: ${story.title}. ${story.summary}`,
+          generated?.narrationText || buildExpandedNarration(story, idx + 1),
         tag: (generated?.tag || story.tags[0] || 'DEV NEWS').toUpperCase(),
       });
     });

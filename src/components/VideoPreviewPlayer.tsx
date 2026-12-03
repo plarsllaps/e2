@@ -243,6 +243,9 @@ export function VideoPreviewPlayer({
                     </span>
                   </div>
                   <p className="mt-0.5 text-sm font-medium text-slate-200">{seg.headline}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                    {seg.narrationText}
+                  </p>
                 </div>
               ))}
             </div>
